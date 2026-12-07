@@ -5,9 +5,24 @@ on:
     branches: [ "main" ]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+# Push haaraan yeroo dhufu, build duraa kan ammallee deemu dhaabbata.
+concurrency:
+  group: build-vibely-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Dirqama miti. Yoo barbaadde: Settings -> Secrets and variables -> Actions -> Variables
+  # -> "VIBELY_BACKEND_URL" (fkn https://vibely-api.onrender.com, path malee).
+  # Duwwaa yoo ta'e, app telefoonii irratti qofa hojjata; build ni milkaa'a.
+  VIBELY_BACKEND_URL: ${{ vars.VIBELY_BACKEND_URL }}
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -22,12 +37,13 @@ jobs:
           echo "Using: $ZIP"
           mkdir -p unzipped
           unzip -q -o "$ZIP" -d unzipped
-          GRADLEW=$(find unzipped -maxdepth 3 -name gradlew | head -n 1)
+          GRADLEW=$(find unzipped -maxdepth 3 -name gradlew -not -path '*/__MACOSX/*' | head -n 1)
           if [ -z "$GRADLEW" ]; then
             echo "::error::gradlew was not found inside the zip."
             exit 1
           fi
           echo "PROJECT_DIR=$(dirname "$GRADLEW")" >> "$GITHUB_ENV"
+          echo "Project folder: $(dirname "$GRADLEW")"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -42,7 +58,10 @@ jobs:
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleDebug
+          ./gradlew :app:assembleDebug --stacktrace
+
+      - name: Show the APK
+        run: ls -lh "$PROJECT_DIR"/app/build/outputs/apk/debug/
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
@@ -50,3 +69,14 @@ jobs:
           name: Vibely-debug-apk
           path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+          retention-days: 30
+
+      # Build yoo kufe, gabaasa Gradle as keessatti argatta (dogoggora sirreessuuf).
+      - name: Upload build reports (only if the build failed)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Vibely-build-reports
+          path: ${{ env.PROJECT_DIR }}/app/build/reports
+          if-no-files-found: ignore
+          retention-days: 7
